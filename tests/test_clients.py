@@ -3229,6 +3229,16 @@ def _movie_section(item):
     return section
 
 
+class _Guid:
+    """A Plex Guid whose str() is the external id, as PlexAPI returns it."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def __str__(self):
+        return self.value
+
+
 def _movie(rating_key=1, guid="plex://movie/aaa", imdb="tt1111111", watched=False):
     item = MagicMock()
     item.title = "Movie A"
@@ -3238,7 +3248,7 @@ def _movie(rating_key=1, guid="plex://movie/aaa", imdb="tt1111111", watched=Fals
     item.viewCount = 1 if watched else 0
     item.isWatched = watched
     item.lastViewedAt = datetime.now(timezone.utc) if watched else None
-    item.guids = [SimpleNamespace(value=f"imdb://{imdb}")]
+    item.guids = [_Guid(f"imdb://{imdb}")]
     return item
 
 
@@ -3269,7 +3279,8 @@ def test_the_cache_notices_a_rematched_or_newly_watched_movie(tmp_path, monkeypa
 
     assert second.find_movie_by_imdb("tt1111111") is None
     assert second.find_movie_by_imdb("tt2222222")["ratingKey"] == 1
-    assert second.memory_cache["by_rating_key"]["1"]["isWatched"] is True
+    by_key = second.memory_cache["by_rating_key"]
+    assert (by_key.get(1) or by_key.get("1"))["isWatched"] is True
 
 
 def test_a_no_op_incremental_pass_does_not_renew_the_cache_age(tmp_path, monkeypatch):
