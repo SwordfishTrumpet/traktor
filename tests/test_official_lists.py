@@ -865,3 +865,26 @@ class TestCacheFreshnessIsAbsolute:
         monkeypatch.setattr(official_lists, "time", SimpleNamespace(time=lambda: 1730616300))
 
         assert service._is_cache_valid("movies.trending") is False
+
+
+def test_cancelling_a_fetch_stops_the_queued_endpoints(tmp_path):
+    """The pool waited for the queue, so Ctrl+C fetched everything (#154)."""
+    from traktor.official_lists import OfficialListsService
+
+    service = OfficialListsService(cache_dir=tmp_path)
+    started = []
+
+    def fetch(endpoint_name, period="weekly", use_cache=True):
+        started.append(endpoint_name)
+        if len(started) == 1:
+            raise KeyboardInterrupt
+        return []
+
+    service.fetch_endpoint = fetch
+
+    with pytest.raises(KeyboardInterrupt):
+        service.fetch_multiple_endpoints(
+            [f"movies.endpoint{index}" for index in range(6)], max_workers=1
+        )
+
+    assert started == ["movies.endpoint0"], f"queued endpoints still ran: {started}"

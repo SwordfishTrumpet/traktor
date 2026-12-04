@@ -382,7 +382,15 @@ class CacheManager:
         return self._movie_imdb_to_rating_key
 
     def _get_library_hash(self) -> Optional[str]:
-        """Get a hash of current library state for cache invalidation."""
+        """Get a hash of current library state for cache invalidation.
+
+        A section's title, type and item count do not change when a movie is
+        re-matched or watched, so the section-level hash alone let a stale row be
+        reused for ever: every no-op incremental pass renewed the cache's
+        ``created`` stamp, so the 24-hour expiry never fired on a sub-daily cron
+        (issue #139). Movie sections therefore contribute the identity and watch
+        state of each of their items.
+        """
         try:
             sections = self.plex_server.library.sections()
             hash_input = ""
@@ -394,6 +402,8 @@ class CacheManager:
                     except Exception:
                         total_size = 0
                 hash_input += f"{section.title}:{section.type}:{total_size}:"
+                if section.type == "movie":
+                    hash_input += f"{self._movie_state_fingerprint(section)}:"
             return hashlib.sha256(hash_input.encode()).hexdigest()
         except (AttributeError, TypeError, ValueError) as e:
             logger.error(f"Failed to get library hash due to data error: {e}")
@@ -401,6 +411,37 @@ class CacheManager:
         except Exception as e:
             logger.error(f"Failed to get library hash: {e}")
             return None
+
+    def _movie_state_fingerprint(self, section) -> str:
+        """Hash the identity and watch state of every movie in a section (issue #139).
+
+        One paged read of the section, the same call the cache build makes, so a
+        re-matched title (its guid changed) or a watched/unwatched flag is noticed
+        on the next run instead of being served from a cache that never expires.
+        Shows are covered by the age check: reading every show's state is the
+        45-minute read issues #21 and #39 removed.
+
+        Args:
+            section: Plex movie section
+
+        Returns:
+            Hexadecimal digest, or an unusable marker so the cache is rebuilt
+        """
+        digest = hashlib.sha256()
+        try:
+            for item in section.all():
+                digest.update(
+                    (
+                        f"{self._safe_get_attr(item, 'ratingKey', '')}"
+                        f":{self._safe_get_attr(item, 'guid', '')}"
+                        f":{self._safe_get_attr(item, 'viewCount', 0)}"
+                        f":{self._safe_get_attr(item, 'lastViewedAt', '')}|"
+                    ).encode()
+                )
+        except Exception as e:
+            logger.warning(f"Could not read movie state for '{section.title}': {e}")
+            return "unreadable"
+        return digest.hexdigest()
 
     def _is_cache_valid(self):
         """Check if cache is still valid (not expired and library hasn't changed)."""
@@ -479,7 +520,10 @@ class CacheManager:
             return value if value >= 0 else None
         if isinstance(value, str):
             text = value.strip()
-            if text.isdigit():
+            # ASCII only: str.isdigit() is true for forms int() rejects, such as
+            # a superscript two, so the validator raised instead of refusing
+            # (issue #157).
+            if text.isascii() and text.isdigit():
                 return int(text)
         return None
 
@@ -548,6 +592,10 @@ class CacheManager:
         """
         snapshots = self.memory_cache.get("show_episodes")
         if snapshots is None:
+            # A restored or hand-edited cache can hold an explicit null. Leaving it
+            # in place meant the next record_show_episodes() wrote into None and
+            # aborted the run with TypeError (issue #156).
+            self.memory_cache["show_episodes"] = {}
             return 0
         if not isinstance(snapshots, dict):
             logger.warning("Cached episode snapshots are not a mapping; dropping them")
@@ -813,11 +861,26 @@ class CacheManager:
 
         self._save_cache()
 
-    def _save_cache(self):
+    def _previous_created(self) -> Optional[str]:
+        """Return the freshness stamp already on disk, or None (issue #139)."""
+        try:
+            with open(self.cache_meta_file, "r", encoding="utf-8") as f:
+                created = json.load(f).get("created")
+        except (OSError, json.JSONDecodeError, AttributeError) as e:
+            logger.debug(f"Could not read the cache's freshness stamp: {e}")
+            return None
+        return created if isinstance(created, str) else None
+
+    def _save_cache(self, renew_created: bool = True):
         """Save cache to disk with gzip compression.
 
         Both files are replaced atomically: emptying the cache before writing
         it left the next run with nothing to load (issue #23).
+
+        Args:
+            renew_created: Whether to reset the freshness stamp. A pass that added
+                nothing keeps the old stamp, so the cache still expires
+                (issue #139).
         """
         try:
             # Serialize once, reuse for both compression and stats
@@ -835,9 +898,13 @@ class CacheManager:
                 (1 - compressed_size / uncompressed_size) * 100 if uncompressed_size > 0 else 0
             )
 
+            created = datetime.now(timezone.utc).isoformat()
+            if not renew_created:
+                created = self._previous_created() or created
+
             meta = {
                 "version": CACHE_VERSION,
-                "created": datetime.now(timezone.utc).isoformat(),
+                "created": created,
                 "library_hash": self._get_library_hash(),
                 "last_update": datetime.now(timezone.utc).isoformat(),
                 "account_fingerprint": self.account_fingerprint,
@@ -1017,8 +1084,11 @@ class CacheManager:
                 self._save_cache()
             else:
                 logger.info("No new items found, cache is up to date")
-                # Update timestamp even if no new items
-                self._save_cache()
+                # The freshness stamp is not renewed here. `_save_cache` rewrites
+                # `created`, so a cron that runs more often than the cache age
+                # pushed expiry out for ever and the cache never aged out
+                # (issue #139). Only the incremental stamp moves.
+                self._save_cache(renew_created=False)
 
             return True
 
@@ -1135,6 +1205,11 @@ class TraktAuth:
         refreshed token was never the one loaded (issue #50). A value of None
         removes the variable instead.
 
+        A variable written the way python-dotenv accepts it must be matched too:
+        an ``export `` prefix, or spaces around the equals sign, used to be skipped
+        so clear_tokens() reported success and left a revoked token in place that
+        the next run loaded (issue #155).
+
         Args:
             lines: Current lines of the credential file
             values: Variable name -> value to keep, or None to remove it
@@ -1148,10 +1223,15 @@ class TraktAuth:
         for line in lines:
             stripped = line.strip()
             matched = None
-            for var_name in values:
-                if stripped.startswith(f"{var_name}=") or stripped == var_name:
-                    matched = var_name
-                    break
+            if stripped in values:
+                # A bare name with no value: python-dotenv reads it as empty.
+                matched = stripped
+            else:
+                # `KEY=value`, `export KEY=value`, `KEY = value` all define the key.
+                candidate = stripped[len("export ") :] if stripped.startswith("export ") else stripped
+                key, separator, _ = candidate.partition("=")
+                if separator and key.strip() in values:
+                    matched = key.strip()
 
             if matched is None:
                 rewritten.append(line)
