@@ -249,18 +249,20 @@ the tag; if prompted, pass nothing - the tag stays).
    `gh workflow run release.yml --ref "v$VERSION"`. It rebuilds from the tagged tree and
    recreates the release.
 3. **Verify:** in a scratch environment: create it, download the asset into `dist/`, install
-   that exact file, then check the version:
+   that exact file, then check the version **with the installed executable**:
 
    ```bash
    python3 -m venv /tmp/venv
    gh release download "v$VERSION" --dir dist
    uv pip install --python /tmp/venv/bin/python "dist/traktor-$VERSION-py3-none-any.whl"
-   uv run traktor --version
+   /tmp/venv/bin/traktor --version
    ```
 
    `gh release download` writes into the current directory unless `--dir` says otherwise, so
    the download and the install must name the same path - a stale wheel left in `dist/` from
-   an earlier local build is not the release asset (issue #118).
+   an earlier local build is not the release asset (issue #118). The version check must run
+   `/tmp/venv/bin/traktor`, not `uv run traktor`: `uv run` resolves this checkout's own
+   environment, so a broken or stale release asset passed the check (issue #148).
 
 **Never** move or re-point the tag, and never `--force` the push that created it: the tag is
 what makes the tarball auditable. If the tagged tree itself is wrong, that is case 3.

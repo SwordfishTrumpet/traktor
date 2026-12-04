@@ -16,6 +16,9 @@ on:
 
 permissions:
   contents: write
+  # Required to mint the provenance attestation below (issue #151).
+  id-token: write
+  attestations: write
 
 jobs:
   build-and-publish:
@@ -46,6 +49,16 @@ jobs:
 
       - name: Build package
         run: uv build
+
+      # Nothing tied the published wheel and sdist to the tagged tree, so a
+      # downloader could not tell a build of this tag from a substituted asset
+      # (issue #151). `gh attestation verify <file> --repo <owner>/<repo>` checks it.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
 
       - name: Generate release notes
         id: release_notes

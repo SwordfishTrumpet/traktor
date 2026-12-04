@@ -65,3 +65,11 @@ TODO.md
 # Coverage
 .coverage
 htmlcov/
+
+# Pipeline local gate state (core §10: the evidence and stamp are untracked)
+.pipeline/evidence
+.pipeline/last-gate
+.pipeline/probes/
+
+# Credential backups a token refresh leaves beside .env
+.env.bak*

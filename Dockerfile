@@ -1,7 +1,10 @@
 # syntax=docker/dockerfile:1
 
-# Use the official Python image with uv pre-installed
-FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+# Use the official Python image with uv pre-installed.
+# Pinned by digest: the tag is mutable, so a retagged base would change the
+# shipped image with no commit here, while .github/dependabot.yml already says
+# base images are pinned by digest (issue #150). Dependabot proposes digest bumps.
+FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim@sha256:e5b65587bce7de595f299855d7385fe7fca39b8a74baa261ba1b7147afa78e58
 
 # Set working directory
 WORKDIR /app
