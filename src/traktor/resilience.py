@@ -701,6 +701,10 @@ class BackupManager:
                 logger.error(f"Could not move restored '{name}' into place: {e}")
                 return False
 
+            if name == "env":
+                # Restrictive permissions on restored credential material (issue #12).
+                Path(dest).chmod(0o600)
+
 
         logger.info("Restore completed successfully")
         return True
