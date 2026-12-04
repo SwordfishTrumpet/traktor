@@ -123,3 +123,6 @@
 156	uv run pytest -q tests/test_clients.py -k null_show_episodes	0	correctness
 157	uv run pytest -q tests/test_clients.py -k unicode_digits	0	correctness
 158	uv run pytest -q tests/test_utils.py -k symlinked_lock	0	security
+159	uv run pytest -q tests/test_resilience.py -k owner_only	0	privacy
+160	uv run pytest -q tests/test_resilience.py -k staging_directory	0	privacy
+161	uv run pytest -q tests/test_settings.py -k restricts_the_env	0	privacy
