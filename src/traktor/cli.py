@@ -1,7 +1,6 @@
 """CLI entrypoint."""
 
 import argparse
-import json
 import math
 import sys
 import time
@@ -215,8 +214,11 @@ def parse_args():
     parser.add_argument(
         "--official-period",
         choices=["daily", "weekly", "monthly", "yearly"],
-        default="weekly",
-        help="Time period for stats endpoints (default: weekly)",
+        default=None,
+        help=(
+            "Time period for stats endpoints "
+            "(default: TRAKTOR_OFFICIAL_PERIOD, else weekly)"
+        ),
     )
     parser.add_argument(
         "--official-periods",
@@ -309,24 +311,13 @@ def _register_health_checks() -> None:
         return CACHE_DIR.exists()
 
     def check_config_valid():
+        from .config import config_file_is_valid
         from .settings import CONFIG_FILE
 
-        if not CONFIG_FILE.exists():
-            return True  # Optional
-        try:
-            with open(CONFIG_FILE, encoding="utf-8") as f:
-                config = json.load(f)
-            # A config that is valid JSON but not an object is corrupt, and
-            # load_config falls back to defaults for it (issue #47).
-            return isinstance(config, dict)
-        except (
-            json.JSONDecodeError,
-            UnicodeDecodeError,
-            FileNotFoundError,
-            PermissionError,
-            OSError,
-        ):
-            return False
+        # One predicate for every surface: this check and diagnose used to accept
+        # any JSON object, so a wrong-typed config passed here and was discarded by
+        # load_config (issues #47, #140). A missing config is optional.
+        return config_file_is_valid(CONFIG_FILE)
 
     health_checker.register("cache", check_cache_exists)
     health_checker.register("config", check_config_valid)

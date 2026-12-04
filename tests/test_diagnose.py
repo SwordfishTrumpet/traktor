@@ -459,3 +459,34 @@ def test_the_config_check_passes_for_a_readable_object(tmp_path, monkeypatch):
     monkeypatch.setattr(diagnose_module, "CONFIG_FILE", config_file)
 
     assert diagnose_module._config_file_is_readable() is True
+
+
+def test_a_config_whose_keys_hold_the_wrong_type_is_not_readable(tmp_path, monkeypatch):
+    """load_config discards it, so a green diagnose hides it (issue #140)."""
+    from traktor import diagnose as diagnose_module
+
+    config_file = tmp_path / ".traktor_config.json"
+    config_file.write_text('{"managed_playlists": {"Victim": {"x": 1}}}', encoding="utf-8")
+    monkeypatch.setattr(diagnose_module, "CONFIG_FILE", config_file)
+
+    assert diagnose_module._config_file_is_readable() is False
+
+
+def test_a_partial_saved_pair_does_not_pass_the_non_interactive_check(tmp_path, monkeypatch):
+    """Only plex_url in the config used to read as ready for a scheduler (#142)."""
+    from traktor import config as config_module
+    from traktor import diagnose as diagnose_module
+
+    config_file = tmp_path / ".traktor_config.json"
+    config_file.write_text('{"plex_url": "http://plex.local:32400"}', encoding="utf-8")
+    monkeypatch.setattr(config_module, "CONFIG_FILE", config_file)
+    monkeypatch.setattr(diagnose_module, "CONFIG_FILE", config_file)
+    for name in ("PLEX_URL", "PLEX_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(diagnose_module.sys.stdin, "isatty", lambda: False)
+
+    command = diagnose_module.DiagnoseCommand()
+    command._check_common_issues()
+
+    result = next(item for item in command.results if item.name == "Non-Interactive Mode")
+    assert result.status == "warn"

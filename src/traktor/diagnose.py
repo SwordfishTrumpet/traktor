@@ -7,7 +7,6 @@ Provides comprehensive system checks for:
 - Common issues and suggestions
 """
 
-import json
 import os
 import platform
 import sys
@@ -16,7 +15,7 @@ from typing import Dict, List, Optional
 
 import requests
 
-from .config import load_config, resolve_plex_credentials
+from .config import config_file_is_valid, load_config, resolve_plex_credentials
 from .log import logger
 from .settings import (
     CACHE_DIR,
@@ -29,17 +28,14 @@ from .settings import (
 
 
 def _config_file_is_readable() -> bool:
-    """Return True when the config file parses as a JSON object.
+    """Return True when the config file is one load_config can use.
 
-    diagnose used to treat an existing file as a passing check, so a
-    corrupt config was reported healthy (issue #116).
+    diagnose used to treat an existing file as a passing check, so a corrupt
+    config was reported healthy (issue #116). It also parsed the file itself, so a
+    config with a wrong-typed key passed here and was discarded by the sync
+    (issue #140); the predicate now comes from the loader.
     """
-    try:
-        with open(CONFIG_FILE, encoding="utf-8") as f:
-            return isinstance(json.load(f), dict)
-    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as e:
-        logger.debug(f"Config file is not readable JSON: {e}")
-        return False
+    return config_file_is_valid(CONFIG_FILE)
 
 
 @dataclass
@@ -250,9 +246,9 @@ class DiagnoseCommand:
                 self._add_result(
                     "Config File",
                     "fail",
-                    f"Config file is not readable JSON ({CONFIG_FILE})",
+                    f"Config file is not usable ({CONFIG_FILE})",
                     suggestions=[
-                        "Fix the JSON, or delete the file to fall back to defaults",
+                        "Fix the JSON and the value types, or delete the file to fall back to defaults",
                     ],
                 )
             else:
@@ -491,9 +487,10 @@ class DiagnoseCommand:
             # After authentication, tokens are kept in memory only
 
             if not plex_url or not plex_token:
-                config = load_config()
-                if "plex_url" not in config:
-                    issues.append("No saved Plex credentials (required for non-interactive mode)")
+                # The resolver is the single source of truth: it answers (None, None)
+                # for a missing member of the saved pair, so testing a config key here
+                # reported a half-saved pair as ready (issue #142).
+                issues.append("No saved Plex credentials (required for non-interactive mode)")
 
             if issues:
                 self._add_result(
