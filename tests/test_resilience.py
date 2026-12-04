@@ -1399,3 +1399,86 @@ def test_a_backup_that_cannot_be_completed_is_a_failure(tmp_path, monkeypatch):
     restored = manager.create_backup(reason="manual")
     assert restored is not None
     assert (restored / "manifest.json").exists()
+
+
+# ---------------------------------------------------------------------------
+# Issues #146, #147, #159, #160: backup retention, restore and staging residue
+# ---------------------------------------------------------------------------
+
+
+def _mixed_compression_backup(tmp_path, monkeypatch):
+    """A checksum-valid backup whose config is plain and whose cache is gzipped."""
+    import hashlib
+
+    import traktor.resilience as res
+
+    config_file = tmp_path / "config.json"
+    config_bytes = b'{"plex_url": "http://plex:32400", "plex_token": "live-token"}\n'
+    config_file.write_bytes(config_bytes)
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    cache_payload = b'{"movies_list": []}\n'
+    (cache_dir / "plex_library_cache.json").write_bytes(cache_payload)
+
+    monkeypatch.setattr(res, "CONFIG_FILE", config_file)
+    monkeypatch.setattr(res, "CACHE_DIR", cache_dir)
+    monkeypatch.setattr(res, "ENV_FILE", tmp_path / ".env")
+
+    backup = tmp_path / "mixed"
+    (backup / "cache").mkdir(parents=True)
+    (backup / "config").write_bytes(config_bytes)
+    with gzip.open(backup / "cache" / "plex_library_cache.json.gz", "wb") as handle:
+        handle.write(cache_payload)
+    manifest = {
+        "created": "2026-01-01T00:00:00+00:00",
+        "reason": "manual",
+        "version": "1.0.0",
+        "items": {
+            "config": {
+                "source": str(config_file),
+                "checksum": hashlib.sha256(config_bytes).hexdigest(),
+                "compressed": False,
+            },
+            "cache": {
+                "source": str(cache_dir),
+                "checksum": hashlib.sha256(cache_payload).hexdigest(),
+                "compressed": True,
+            },
+        },
+    }
+    (backup / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    manager = res.BackupManager(backup_dir=tmp_path / "backups", max_backups=2)
+    return manager, backup, config_file, config_bytes
+
+
+def test_restore_uses_each_items_own_compression_flag(tmp_path, monkeypatch):
+    """The last item's flag was reused, so the live config was lost (issue #147)."""
+    manager, backup, config_file, config_bytes = _mixed_compression_backup(tmp_path, monkeypatch)
+
+    assert manager.restore_backup(backup) is True
+
+    assert config_file.exists()
+    assert config_file.read_bytes() == config_bytes
+
+
+def test_a_refused_restore_leaves_the_live_files_untouched(tmp_path, monkeypatch):
+    """Each item is written beside its destination and moved into place (#147)."""
+    manager, backup, config_file, config_bytes = _mixed_compression_backup(tmp_path, monkeypatch)
+    (backup / "manifest.json").unlink()
+
+    assert manager.restore_backup(backup) is False
+
+    assert config_file.read_bytes() == config_bytes
+
+
+
+def test_retention_never_deletes_the_snapshot_it_just_published(tmp_path):
+    """A retention of 0 deleted every snapshot and still reported success (#146)."""
+    import traktor.resilience as res
+
+    manager = res.BackupManager(backup_dir=tmp_path / "backups", max_backups=0)
+
+    created = manager.create_backup(reason="manual")
+
+    assert created is not None
+    assert created.is_dir()

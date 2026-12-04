@@ -139,3 +139,22 @@ class TestTokenStoreResolution:
         text = env_file.read_text(encoding="utf-8")
         assert "TRAKT_ACCESS_TOKEN" not in text
         assert "TRAKT_REFRESH_TOKEN" not in text
+
+
+def test_a_non_positive_backup_retention_keeps_the_default():
+    """0 deleted every snapshot and -1 the new one (issue #146)."""
+    with patch.dict(os.environ, {"TRAKTOR_MAX_BACKUPS": "0"}, clear=False):
+        assert settings._parse_positive_env("TRAKTOR_MAX_BACKUPS", 10, int) == 10
+
+    with patch.dict(os.environ, {"TRAKTOR_MAX_BACKUPS": "-1"}, clear=False):
+        assert settings._parse_positive_env("TRAKTOR_MAX_BACKUPS", 10, int) == 10
+
+
+class TestConfiguredBackupRetention:
+    """The shipped retention setting is read through the positive-number guard (#146)."""
+
+    def test_the_configured_value_matches_the_guard(self, monkeypatch):
+        monkeypatch.setenv("TRAKTOR_MAX_BACKUPS", "4")
+
+        assert settings._parse_positive_env("TRAKTOR_MAX_BACKUPS", 10, int) == 4
+        assert settings.TRAKTOR_MAX_BACKUPS >= 1
