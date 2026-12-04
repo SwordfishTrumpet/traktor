@@ -6,6 +6,63 @@ The format is based on Keep a Changelog and this project currently uses a simple
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-04
+
+Twenty-three defects found by this run's audit and fixed. No new command and no configuration
+change is required; three fixes change what traktor does, and they are listed first.
+
+### Changed
+
+- **A watch or playback-progress sync that reports any error now fails the run (issue #145)**
+  - The run exits 1 and `/status` records `failed`, so a cron failure mail and a status monitor
+    see it. Before, the error count was printed and dropped
+- **`TRAKTOR_OFFICIAL_PERIOD` is honoured (issue #143)**
+  - The `--official-period` flag used to default to `weekly`, which silently overrode the
+    documented environment setting. The flag now defaults to the setting, then to `weekly`
+- **A saved Plex URL must be a URL (issues #141, #153)**
+  - A saved pair without `http://`/`https://`, or with a blank token, is refused with the same
+    message the environment pair gets. Saving credentials no longer replaces a config the run
+    could not read, so your managed and blacklisted playlist lists survive a bad read
+
+### Fixed
+
+- The library cache notices a re-matched or newly watched movie, and a pass that adds nothing no
+  longer renews the cache's age, so the 24-hour expiry fires on a 15-minute cron (issue #139)
+- `--diagnose`, `--health-check` and `--integrity-check` share the loader's idea of a valid
+  config, so a wrong-typed key is reported instead of passed (issue #140)
+- `--diagnose` asks the credential resolver before telling a scheduler its saved credentials are
+  ready (issue #142)
+- A run identity stops an older overlapping run from overwriting a newer run's failure in
+  `/status` (issue #144)
+- `TRAKTOR_MAX_BACKUPS=0` or a negative value no longer deletes every snapshot, and retention
+  never sweeps the snapshot it just published (issue #146)
+- A restore uses each item's own compression flag and builds the new copy before replacing the
+  old one, so a mixed-compression backup no longer removes your config and then fails (issue #147)
+- Ctrl+C during an official-list fetch cancels the endpoints that have not started (issue #154)
+- Revoked tokens are removed from `.env` even when the line was written as `export KEY=…` or with
+  spaces around the equals sign (issue #155)
+- A cache holding `show_episodes: null` is repaired instead of aborting the watch sync
+  (issue #156)
+- A rating key written as a Unicode digit is refused cleanly instead of raising (issue #157)
+- The state-file lock is opened with `O_NOFOLLOW`, so a planted symlink cannot make traktor
+  create a file outside its state directory (issue #158)
+- A restore writes back owner-only state: the config, the cache and `.env` are 0600 and restored
+  directories 0700 (issue #159)
+- A backup removes `.traktor_backup_*.partial` staging residue older than a day, so a killed
+  backup cannot keep a copy of your rotated tokens for ever (issue #160)
+- The `.env` token store is restricted at startup and reported by `--integrity-check`, so the
+  documented `cp .env.example .env` install is no longer world-readable (issue #161)
+
+### Build and release
+
+- The runbook's rollback check runs the wheel it installed, not this checkout (issue #148)
+- `docker-run.sh` creates `data/backups`, the directory Compose mounts (issue #149)
+- The container base image is pinned by digest, as `.github/dependabot.yml` already said
+  (issue #150)
+- Each release attests the wheel and sdist it publishes (issue #151)
+- `make test-fast` keeps `-W error`, so the fast preflight matches the real gate (issue #152)
+
+
 ## [1.1.2] - 2026-11-25
 
 Everything below is a fix, a hardening step or a documentation correction; there is no new

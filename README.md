@@ -524,6 +524,19 @@ A backup carries your config, your `.env` credentials and the cache directory, w
 
 `--integrity-check` verifies the same files without restoring anything: config JSON parses, credentials look like credentials, and every cache file is readable. A pre-sync check runs before each sync and asks before continuing when something is corrupt.
 
+## 24a. Rolling back a release
+
+A release is a pushed tag. Two rollbacks exist, and RUNBOOK.md carries the commands for both:
+
+- **The artifact is broken** (it installs but misbehaves): delete the GitHub Release, re-run the
+  workflow on the same tag, and verify the installed wheel with `/tmp/venv/bin/traktor --version`.
+- **The code is wrong**: revert the offending commit on the default branch through the normal
+  gate, then cut the next patch release. Never move or force-push the tag.
+
+Before you upgrade, keep one snapshot: `uv run traktor --backup` writes a restorable copy of your
+config, `.env` and cache. Restoring it is the rollback for a bad upgrade that damaged state:
+`uv run traktor --backup-restore ~/.traktor_backups/<snapshot>`.
+
 ## 25. Tuning
 
 - **Workers.** `--workers` (or `TRAKTOR_WORKERS`) controls how many items are matched in parallel. The default of 8 suits a small server; raise it only if matching is your bottleneck.
