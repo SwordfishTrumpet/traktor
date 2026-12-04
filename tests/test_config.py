@@ -444,6 +444,8 @@ def test_a_saved_pair_with_a_blank_token_is_not_offered(tmp_path, monkeypatch):
 
 def test_a_credential_save_leaves_an_unreadable_config_alone(tmp_path, monkeypatch):
     """Saving over a config this run never read dropped its other keys (#153)."""
+    for name in ("PLEX_URL", "PLEX_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
     config_file = tmp_path / ".traktor_config.json"
     original = json.dumps({"managed_playlists": ["Keep Me"]})
     config_file.write_text(original, encoding="utf-8")

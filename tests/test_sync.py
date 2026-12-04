@@ -1094,7 +1094,9 @@ class TestSyncListsOrchestration:
         monkeypatch.setattr(sync, "ConflictResolver", lambda *a, **k: MagicMock())
         monkeypatch.setattr(sync, "record_run_started", lambda *a, **k: None)
         monkeypatch.setattr(
-            sync, "record_run_failed", lambda path, reason="": recorded.update(failed=reason)
+            sync,
+            "record_run_failed",
+            lambda path, reason="", **kwargs: recorded.update(failed=reason),
         )
         monkeypatch.setattr(
             sync, "record_run_succeeded", lambda *a, **k: recorded.update(succeeded=True)
@@ -2429,7 +2431,8 @@ def test_the_official_period_comes_from_the_environment_when_the_flag_is_absent(
     from traktor import cli
 
     monkeypatch.setattr(sync, "TRAKTOR_OFFICIAL_PERIOD", "monthly")
-    args = cli.parse_args([])
+    monkeypatch.setattr(sys_module, "argv", ["traktor"])
+    args = cli.parse_args()
 
     assert sync._get_official_period(args) == "monthly"
     assert sync._get_official_periods(args) == ["monthly"]
@@ -2440,7 +2443,8 @@ def test_an_explicit_period_flag_still_wins(monkeypatch):
     from traktor import cli
 
     monkeypatch.setattr(sync, "TRAKTOR_OFFICIAL_PERIOD", "monthly")
-    args = cli.parse_args(["--official-period", "yearly"])
+    monkeypatch.setattr(sys_module, "argv", ["traktor", "--official-period", "yearly"])
+    args = cli.parse_args()
 
     assert sync._get_official_period(args) == "yearly"
 

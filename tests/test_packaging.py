@@ -459,8 +459,10 @@ def test_docker_helper_creates_every_directory_compose_mounts():
     script = (ROOT / "docker-run.sh").read_text(encoding="utf-8")
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
 
-    for name in ("logs", "config", "backups"):
-        assert f"./data/{name}" in compose, f"compose no longer mounts ./data/{name}"
+    # compose mounts the whole ./data tree, and ./data/backups separately so the
+    # snapshots survive `docker compose run --rm` (issue #87).
+    assert "./data:/data" in compose
+    assert "./data/backups" in compose
     mkdir_line = next(line for line in script.splitlines() if line.startswith("mkdir -p data/"))
     for name in ("logs", "config", "backups"):
         assert f"data/{name}" in mkdir_line, f"docker-run.sh does not create data/{name}"

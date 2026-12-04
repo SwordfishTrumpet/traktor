@@ -292,7 +292,16 @@ class TestDiagnoseCommandCommonIssues:
         monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
         monkeypatch.setattr(diagnose, "CACHE_DIR", tmp_path / "no-cache")
         monkeypatch.setattr(diagnose, "LOG_FILE", tmp_path / "no-log")
-        monkeypatch.setattr(diagnose, "load_config", lambda: {"plex_url": "http://x"})
+        monkeypatch.setattr(
+            diagnose,
+            "load_config",
+            lambda: {"plex_url": "http://x", "plex_token": "saved-token-value"},
+        )
+        monkeypatch.setattr(
+            diagnose,
+            "resolve_plex_credentials",
+            lambda args=None: ("http://x", "saved-token-value"),
+        )
 
         diagnose_cmd._check_common_issues()
 
