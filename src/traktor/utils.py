@@ -225,7 +225,18 @@ def file_lock(path, timeout: float = LOCK_TIMEOUT_SECONDS) -> Iterator[None]:
     handle = None
     try:
         lock_path.parent.mkdir(parents=True, exist_ok=True)
-        handle = open(lock_path, "a+", encoding="utf-8")
+        # The lock name is predictable, so a symlink planted at it would make this
+        # process create a file anywhere it can write (issue #158). O_NOFOLLOW
+        # refuses that; a lock that cannot be created this way degrades to the
+        # unlocked path below rather than failing the sync.
+        nofollow = getattr(os, "O_NOFOLLOW", 0)
+        try:
+            fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | nofollow, 0o600)
+        except OSError as e:
+            logger.warning(f"Refusing unsafe lock file {lock_path}: {e}; proceeding unlocked")
+            yield
+            return
+        handle = os.fdopen(fd, "a+", encoding="utf-8")
         deadline = time.monotonic() + timeout
         while True:
             try:

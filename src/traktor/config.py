@@ -65,6 +65,56 @@ def _config_is_valid(config):
     return all(_config_value_is_valid(key, value) for key, value in config.items())
 
 
+def config_file_is_valid(path=None) -> bool:
+    """Return True when the config file is one load_config can use (issue #140).
+
+    ``--diagnose``, ``--health-check`` and ``--integrity-check`` each carried their
+    own parser that accepted any JSON object, so a config whose known keys held the
+    wrong type was reported healthy while load_config discarded it. One predicate
+    now answers for all of them, so the health verdict cannot drift from the loader.
+
+    A missing file counts as valid: the config is optional.
+
+    Args:
+        path: File to check; the active CONFIG_FILE when omitted
+
+    Returns:
+        True when the file is absent, or parses as an object every known key of
+        which holds the type it needs
+    """
+    if path is None:
+        path = CONFIG_FILE
+    if not path.exists():
+        return True
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            config = json.load(f)
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as e:
+        logger.debug(f"Config file is not readable: {e}")
+        return False
+    return isinstance(config, dict) and _config_is_valid(config)
+
+
+def _load_config_for_write():
+    """Return the saved config for a read-modify-write, or None when it is unusable.
+
+    load_config() answers ``{}`` for both "no file" and "a file I could not read",
+    so a credential save built on it replaced a config it never read and dropped
+    every unrelated key (issue #153).
+
+    Returns:
+        The saved mapping (empty when there is no file), or None when the file
+        exists and load_config could not use it
+    """
+    config = load_config()
+    if config or not CONFIG_FILE.exists():
+        return config
+    if config_file_is_valid(CONFIG_FILE):
+        # A readable, empty config: nothing to lose by writing the credentials.
+        return {}
+    return None
+
+
 def load_config():
     """Load configuration from file."""
     logger.debug(f"Loading config from: {CONFIG_FILE}")
@@ -200,9 +250,25 @@ def _configured_plex_credentials(args=None):
 
     logger.debug("Checking saved config...")
     config = load_config()
-    if "plex_url" in config and "plex_token" in config:
+    if "plex_url" in config or "plex_token" in config:
+        saved_url = config.get("plex_url") or ""
+        saved_token = config.get("plex_token") or ""
+        # The saved branch used to return whatever the file held, so a handedited
+        # or restored config passed an unusable pair to the sync that the
+        # environment and CLI branches reject (issue #141).
+        if not saved_url or not saved_token:
+            logger.warning(
+                f"Saved Plex credentials in {CONFIG_FILE} are incomplete (both plex_url and "
+                f"plex_token are required); ignoring them"
+            )
+            return None, None, None
+        if not _is_valid_plex_url(saved_url):
+            raise ValueError(
+                f"Invalid saved PLEX_URL format in {CONFIG_FILE}: {saved_url}. "
+                f"URL must start with http:// or https://"
+            )
         logger.info("Found saved Plex configuration")
-        return config["plex_url"], config["plex_token"], "config"
+        return saved_url, saved_token, "config"
 
     return None, None, None
 
@@ -257,10 +323,22 @@ def get_plex_credentials(args=None):
     plex_url = _prompt_for_url()
     plex_token = _prompt_for_token()
 
-    config = load_config()
-    config["plex_url"] = plex_url
-    config["plex_token"] = plex_token
-    save_config(config)
+    config = _load_config_for_write()
+    if config is None:
+        # Refusing beats replacing a config this run could not read: the old file
+        # stays intact and the credentials still apply to this run (issue #153).
+        logger.error(
+            f"Not saving Plex credentials: {CONFIG_FILE} exists but could not be read, "
+            f"so writing it would drop its other keys"
+        )
+        print(
+            f"Warning: could not read {CONFIG_FILE}, so the Plex credentials were not saved "
+            f"for later runs. Fix or delete that file and run again."
+        )
+    else:
+        config["plex_url"] = plex_url
+        config["plex_token"] = plex_token
+        save_config(config)
 
     return plex_url, plex_token
 

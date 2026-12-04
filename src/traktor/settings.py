@@ -60,7 +60,6 @@ SYNC_PROGRESS_FILE = CACHE_DIR / "sync_progress.json"
 # and the documented names did nothing (issue #89).
 _backup_dir_env = os.getenv("TRAKTOR_BACKUP_DIR", "").strip()
 TRAKTOR_BACKUP_DIR = Path(_backup_dir_env).expanduser() if _backup_dir_env else None
-TRAKTOR_MAX_BACKUPS = int(os.getenv("TRAKTOR_MAX_BACKUPS", "10"))
 
 
 def _parse_positive_env(name, default, cast):
@@ -80,6 +79,11 @@ def _parse_positive_env(name, default, cast):
         return default
     return value if value > 0 else default
 
+
+# A retention of zero or less used to delete every snapshot, including the one the
+# command had just reported as created (issue #146), so it is read through the same
+# positive-number guard as the circuit breaker settings.
+TRAKTOR_MAX_BACKUPS = _parse_positive_env("TRAKTOR_MAX_BACKUPS", 10, int)
 
 # Circuit breaker tuning, documented in RUNBOOK.md under "Circuit breakers".
 TRAKTOR_TRAKT_FAILURE_THRESHOLD = _parse_positive_env("TRAKTOR_TRAKT_FAILURE_THRESHOLD", 5, int)

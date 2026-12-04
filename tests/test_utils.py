@@ -310,3 +310,20 @@ class TestBoundedGzipReads:
             f.write(raw)
 
         assert utils.read_gzip_bytes(path) == raw
+
+
+def test_file_lock_refuses_a_symlinked_lock_path(tmp_path):
+    """A planted symlink made traktor create a file elsewhere (#158)."""
+    import os
+
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    victim = outside / "created-through-lock"
+    os.symlink(victim, state_dir / "state.json.lock")
+
+    with utils.file_lock(state_dir / "state.json", timeout=0.1):
+        (state_dir / "state.json").write_text("{}", encoding="utf-8")
+
+    assert not victim.exists()

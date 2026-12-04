@@ -443,3 +443,58 @@ def test_codeql_can_be_dispatched_by_hand():
 
     trigger_block = codeql.split("jobs:", 1)[0]
     assert "workflow_dispatch:" in trigger_block
+
+
+def test_the_runbook_verifies_the_installed_wheel_not_the_checkout():
+    """`uv run traktor` resolved this checkout, so a broken asset passed (#148)."""
+    runbook = (ROOT / "RUNBOOK.md").read_text(encoding="utf-8")
+    block = runbook.split("gh release download", 1)[1].split("```", 1)[0]
+
+    assert "/tmp/venv/bin/traktor --version" in block
+    assert "uv run traktor --version" not in block
+
+
+def test_docker_helper_creates_every_directory_compose_mounts():
+    """Docker creates a missing host dir as root, so uid 1000 cannot write it (#149)."""
+    script = (ROOT / "docker-run.sh").read_text(encoding="utf-8")
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+
+    # compose mounts the whole ./data tree, and ./data/backups separately so the
+    # snapshots survive `docker compose run --rm` (issue #87).
+    assert "./data:/data" in compose
+    assert "./data/backups" in compose
+    mkdir_line = next(line for line in script.splitlines() if line.startswith("mkdir -p data/"))
+    for name in ("logs", "config", "backups"):
+        assert f"data/{name}" in mkdir_line, f"docker-run.sh does not create data/{name}"
+
+
+def test_container_base_image_is_pinned_by_digest():
+    """A retagged base would change the image with no commit here (issue #150)."""
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    instructions = [
+        line.strip() for line in dockerfile.splitlines() if line.strip().upper().startswith("FROM ")
+    ]
+
+    assert instructions
+    for instruction in instructions:
+        image = instruction.split()[1]
+        assert "@sha256:" in image, image
+        assert len(image.rsplit("@sha256:", 1)[1]) == 64, image
+
+
+def test_release_attests_the_artifacts_it_publishes():
+    """Nothing tied the published files to the tagged tree (issue #151)."""
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    permissions = release.split("jobs:", 1)[0]
+
+    assert "id-token: write" in permissions
+    assert "actions/attest-build-provenance@" in release
+    assert "subject-path" in release
+
+
+def test_test_fast_keeps_the_warnings_as_errors_gate():
+    """A green fast preflight must predict the real gate (issue #152)."""
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    target = makefile.split("\ntest-fast:", 1)[1].split("\n\n", 1)[0]
+
+    assert "-W error" in target

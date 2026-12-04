@@ -32,9 +32,10 @@ test:
 
 # The inner-loop target: the same suite, stopping at the first failure, so a preflight
 # over a batch answers in one pass instead of after every file. The pipeline's
-# `gates.sh fast` looks for this name.
+# `gates.sh fast` looks for this name. It keeps `-W error` so the fast preflight
+# cannot pass a warning that `make test` and CI reject (issue #152).
 test-fast:
-	uv run pytest -q -x
+	uv run pytest -q -x -W error
 
 # `make lint` is the check CI runs, so a green local gate predicts a green CI:
 # the CI job fails a formatting difference, and `make lint` used to run ruff

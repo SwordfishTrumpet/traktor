@@ -103,3 +103,23 @@
 10	uv run pytest -q tests/test_sync.py -k PastedCallbackState	0	security
 18	uv run pytest -q tests/test_packaging.py -k "pinned or actionlint or tool_versions"	0	supply-chain
 40	uv run pytest -q tests/test_packaging.py -k codeql	0	observability
+139	uv run pytest -q tests/test_clients.py -k "rematched or renew_the_cache_age"	0	security
+140	uv run pytest -q tests/test_config.py tests/test_diagnose.py -k "wrong_type or wrong_typed"	0	domain
+141	uv run pytest -q tests/test_config.py -k "saved_plex_url or saved_pair"	0	domain
+142	uv run pytest -q tests/test_diagnose.py -k partial_saved_pair	0	domain
+143	uv run pytest -q tests/test_sync.py -k official_period	0	correctness
+144	uv run pytest -q tests/test_run_status.py -k stale_run	0	data-integrity
+145	uv run pytest -q tests/test_sync.py -k reports_errors	0	correctness
+146	uv run pytest -q tests/test_settings.py tests/test_resilience.py -k "backup_retention or retention_never"	0	data-integrity
+147	uv run pytest -q tests/test_resilience.py -k "compression_flag or refused_restore"	0	data-integrity
+148	uv run pytest -q tests/test_packaging.py -k installed_wheel	0	build
+149	uv run pytest -q tests/test_packaging.py -k docker_helper	0	deployment
+150	uv run pytest -q tests/test_packaging.py -k pinned_by_digest	0	supply-chain
+151	uv run pytest -q tests/test_packaging.py -k attests	0	supply-chain
+152	uv run pytest -q tests/test_packaging.py -k warnings_as_errors_gate	0	build
+153	uv run pytest -q tests/test_config.py -k credential_save	0	data-integrity
+154	uv run pytest -q tests/test_official_lists.py -k cancelling_a_fetch	0	reliability
+155	uv run pytest -q tests/test_clients.py -k clear_tokens_removes	0	security
+156	uv run pytest -q tests/test_clients.py -k null_show_episodes	0	correctness
+157	uv run pytest -q tests/test_clients.py -k unicode_digits	0	correctness
+158	uv run pytest -q tests/test_utils.py -k symlinked_lock	0	security

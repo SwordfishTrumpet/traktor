@@ -395,3 +395,69 @@ def test_a_valid_config_is_returned_unchanged(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "CONFIG_FILE", config_file)
 
     assert config.load_config() == saved
+
+
+def test_a_config_whose_keys_hold_the_wrong_type_is_not_valid(tmp_path, monkeypatch):
+    """One predicate answers for the loader and every health surface (issue #140)."""
+    config_file = tmp_path / ".traktor_config.json"
+    config_file.write_text('{"managed_playlists": {"Victim": {"x": 1}}}', encoding="utf-8")
+    monkeypatch.setattr(config, "CONFIG_FILE", config_file)
+
+    assert config.config_file_is_valid() is False
+
+
+def test_a_missing_config_file_counts_as_valid(tmp_path, monkeypatch):
+    """The config is optional, so "no file" must not read as a fault (issue #140)."""
+    monkeypatch.setattr(config, "CONFIG_FILE", tmp_path / "absent.json")
+
+    assert config.config_file_is_valid() is True
+
+
+def test_a_saved_plex_url_without_a_scheme_is_refused(tmp_path, monkeypatch):
+    """The saved pair skipped the validation the env and CLI pairs get (#141)."""
+    for name in ("PLEX_URL", "PLEX_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    config_file = tmp_path / ".traktor_config.json"
+    config_file.write_text(
+        json.dumps({"plex_url": "plex.local:32400", "plex_token": "saved-token-value"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(config, "CONFIG_FILE", config_file)
+
+    with pytest.raises(ValueError, match="Invalid saved PLEX_URL"):
+        config.resolve_plex_credentials()
+
+
+def test_a_saved_pair_with_a_blank_token_is_not_offered(tmp_path, monkeypatch):
+    """A half-saved pair is incomplete, not usable credentials (issue #141)."""
+    for name in ("PLEX_URL", "PLEX_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    config_file = tmp_path / ".traktor_config.json"
+    config_file.write_text(
+        json.dumps({"plex_url": "http://plex.local:32400", "plex_token": ""}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(config, "CONFIG_FILE", config_file)
+
+    assert config.resolve_plex_credentials() == (None, None)
+
+
+def test_a_credential_save_leaves_an_unreadable_config_alone(tmp_path, monkeypatch):
+    """Saving over a config this run never read dropped its other keys (#153)."""
+    for name in ("PLEX_URL", "PLEX_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    config_file = tmp_path / ".traktor_config.json"
+    original = json.dumps({"managed_playlists": ["Keep Me"]})
+    config_file.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(config, "CONFIG_FILE", config_file)
+    # What load_config() answers for a file it cannot read.
+    monkeypatch.setattr(config, "load_config", lambda: {})
+    monkeypatch.setattr(config, "config_file_is_valid", lambda path=None: False)
+    monkeypatch.setattr(config, "_prompt_for_url", lambda: "http://plex.local:32400")
+    monkeypatch.setattr(config, "_prompt_for_token", lambda: "prompted-token-value")
+    monkeypatch.setattr(config.sys.stdin, "isatty", lambda: True)
+
+    url, token = config.get_plex_credentials()
+
+    assert url == "http://plex.local:32400"
+    assert config_file.read_text(encoding="utf-8") == original

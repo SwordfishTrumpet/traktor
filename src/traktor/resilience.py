@@ -662,27 +662,47 @@ class BackupManager:
                     logger.error(f"Backup verification failed for {name}")
                     return False
 
-        # Perform restore
-        for name in items:
+        # Perform restore. Each item is written beside its destination and moved
+        # into place only once it is complete, so a failed restore leaves the live
+        # file intact instead of removing it first. The per-item ``compressed``
+        # flag comes from that item's own manifest entry; the loop used to reuse
+        # the flag of the last item it verified, so a mixed-compression backup
+        # deleted the live config and then failed to write it back (issue #147).
+        for name, info in items.items():
+            if not isinstance(info, dict):
+                logger.error(f"Backup item '{name}' is malformed; refusing the restore")
+                return False
             source = backup_path / name
             dest = Path(expected_sources[name])
+            compressed = bool(info.get("compressed", self.compress))
+            staging = dest.with_name(f".{dest.name}.restore-partial")
 
-            # Remove existing
+            if staging.is_dir():
+                shutil.rmtree(staging, ignore_errors=True)
+            elif staging.exists():
+                staging.unlink()
+
+            if not self._restore_item(source, staging, compressed=compressed):
+                logger.error(f"Restore of '{name}' failed; {dest} was left untouched")
+                shutil.rmtree(staging, ignore_errors=True)
+                if staging.exists():
+                    staging.unlink()
+                return False
+
             if dest.exists():
                 if dest.is_file():
                     dest.unlink()
                 else:
                     shutil.rmtree(dest)
 
-            # Restore
-            if not self._restore_item(
-                source, dest, compressed=bool(info.get("compressed", self.compress))
-            ):
-                logger.error(f"Restore of '{name}' failed; {dest} may be incomplete")
+            try:
+                staging.rename(dest)
+            except OSError as e:
+                logger.error(f"Could not move restored '{name}' into place: {e}")
                 return False
 
             if name == "env":
-                # Restrictive permissions on restored credential material
+                # Restrictive permissions on restored credential material (issue #12).
                 Path(dest).chmod(0o600)
 
         logger.info("Restore completed successfully")
@@ -815,7 +835,11 @@ class BackupManager:
                 logger.debug(f"Backup vanished before cleanup: {path.name}")
         candidates.sort(key=lambda entry: entry[0], reverse=True)
 
-        for _, old_backup in candidates[self.max_backups :]:
+        # Never sweep the newest snapshot, whatever value the setting holds: a
+        # non-positive retention used to delete the snapshot this call had just
+        # published and still report it as created (issue #146).
+        keep = max(1, int(self.max_backups))
+        for _, old_backup in candidates[keep:]:
             logger.info(f"Removing old backup: {old_backup.name}")
             try:
                 shutil.rmtree(old_backup)
@@ -905,27 +929,39 @@ class IntegrityChecker:
         }
 
     def _check_config(self) -> Dict[str, Any]:
-        """Check config file integrity."""
+        """Check config file integrity.
+
+        The predicate comes from the loader: this check used to accept any JSON
+        object, so a config load_config discards was reported healthy (issue #140).
+        """
+        from .config import config_file_is_valid
+
         if not CONFIG_FILE.exists():
             return {
                 "healthy": True,
                 "details": {"exists": False, "note": "No config file (optional)"},
             }
 
-        try:
-            with open(CONFIG_FILE) as f:
-                data = json.load(f)
-            return {
-                "healthy": True,
-                "details": {"exists": True, "valid_json": True, "keys": list(data.keys())},
-            }
-        except json.JSONDecodeError as e:
+        if not config_file_is_valid(CONFIG_FILE):
             return {
                 "healthy": False,
-                "details": {"exists": True, "valid_json": False, "error": str(e)},
+                "details": {
+                    "exists": True,
+                    "valid_json": False,
+                    "error": "load_config would discard this file",
+                },
             }
-        except Exception as e:
+
+        try:
+            with open(CONFIG_FILE, encoding="utf-8") as f:
+                data = json.load(f)
+            keys = list(data.keys()) if isinstance(data, dict) else []
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError) as e:
             return {"healthy": False, "details": {"exists": True, "error": str(e)}}
+        return {
+            "healthy": True,
+            "details": {"exists": True, "valid_json": True, "keys": keys},
+        }
 
     def _check_token(self) -> Dict[str, Any]:
         """Check the active credential store (.env, see issue #6).

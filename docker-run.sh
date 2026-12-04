@@ -19,8 +19,11 @@ if [ ! -f ".env" ]; then
     exit 1
 fi
 
-# Create data directories if they don't exist
-mkdir -p data/logs data/config
+# Create data directories if they don't exist. Every host directory
+# docker-compose.yml bind-mounts belongs here: data/backups is mounted on
+# /home/traktor/.traktor_backups, and Docker creates a missing host directory as
+# root, which the uid-1000 container user cannot write (issue #149).
+mkdir -p data/logs data/config data/backups
 
 # Parse command line arguments
 ARGS=""

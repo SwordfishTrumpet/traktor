@@ -3210,3 +3210,136 @@ class TestTraktRetryJitter:
             trakt_client._request_with_retry("GET", "https://api.trakt.tv/test", headers={})
 
         assert waits == [12.25]
+
+
+# ---------------------------------------------------------------------------
+# Issues #139, #155, #156, #157: cache freshness, token clearing, cache hygiene
+# ---------------------------------------------------------------------------
+
+
+def _movie_section(item):
+    """A Plex movie section whose single item the test can change."""
+    section = MagicMock()
+    section.type = "movie"
+    section.title = "Movies"
+    section.totalSize = 1
+    section.all.return_value = [item]
+    section.recentlyAdded.return_value = []
+    return section
+
+
+class _Guid:
+    """A Plex Guid whose str() is the external id, as PlexAPI returns it."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def __str__(self):
+        return self.value
+
+
+def _movie(rating_key=1, guid="plex://movie/aaa", imdb="tt1111111", watched=False):
+    item = MagicMock()
+    item.title = "Movie A"
+    item.year = 2020
+    item.ratingKey = rating_key
+    item.guid = guid
+    item.viewCount = 1 if watched else 0
+    item.isWatched = watched
+    item.lastViewedAt = datetime.now(timezone.utc) if watched else None
+    item.guids = [_Guid(f"imdb://{imdb}")]
+    return item
+
+
+def test_the_cache_notices_a_rematched_or_newly_watched_movie(tmp_path, monkeypatch):
+    """Section title and count never change, so the cache never aged out (#139)."""
+    from datetime import timedelta
+
+    monkeypatch.setattr(clients, "CACHE_DIR", tmp_path)
+    item = _movie()
+    server = MagicMock()
+    section = _movie_section(item)
+    server.library.sections.return_value = [section]
+
+    first = clients.CacheManager(server, account_fingerprint="fingerprint")
+    first.load_cache(force_refresh=True)
+
+    # An ordinary cron run 23 hours later, after the library was re-matched and
+    # the movie was watched.
+    meta = json.loads(first.cache_meta_file.read_text())
+    old_created = datetime.now(timezone.utc) - timedelta(hours=23)
+    meta["created"] = old_created.isoformat()
+    meta["last_update"] = old_created.isoformat()
+    first.cache_meta_file.write_text(json.dumps(meta))
+    section.all.return_value = [_movie(guid="plex://movie/bbb", imdb="tt2222222", watched=True)]
+
+    second = clients.CacheManager(server, account_fingerprint="fingerprint")
+    second.load_cache()
+
+    assert second.find_movie_by_imdb("tt1111111") is None
+    assert second.find_movie_by_imdb("tt2222222")["ratingKey"] == 1
+    by_key = second.memory_cache["by_rating_key"]
+    assert (by_key.get(1) or by_key.get("1"))["isWatched"] is True
+
+
+def test_a_no_op_incremental_pass_does_not_renew_the_cache_age(tmp_path, monkeypatch):
+    """Renewing `created` on every pass is why the cache never expired (#139)."""
+    from datetime import timedelta
+
+    monkeypatch.setattr(clients, "CACHE_DIR", tmp_path)
+    server = MagicMock()
+    server.library.sections.return_value = [_movie_section(_movie())]
+    cache = clients.CacheManager(server, account_fingerprint="fingerprint")
+    cache.load_cache(force_refresh=True)
+    old_created = datetime.now(timezone.utc) - timedelta(hours=20)
+    meta = json.loads(cache.cache_meta_file.read_text())
+    meta["created"] = old_created.isoformat()
+    cache.cache_meta_file.write_text(json.dumps(meta))
+
+    cache._save_cache(renew_created=False)
+
+    meta_after = json.loads(cache.cache_meta_file.read_text())
+    assert meta_after["created"] == old_created.isoformat()
+    assert meta_after["last_update"] != meta_after["created"]
+
+
+def test_a_null_show_episodes_map_is_replaced_before_it_is_written(tmp_path, monkeypatch):
+    """A restored cache with show_episodes null made the snapshot write throw (#156)."""
+    monkeypatch.setattr(clients, "CACHE_DIR", tmp_path)
+    cache = clients.CacheManager(MagicMock())
+    cache.memory_cache = {"show_episodes": None}
+
+    assert cache._sanitize_show_episodes() == 0
+    assert cache.memory_cache["show_episodes"] == {}
+
+    cache.record_show_episodes(700, {"viewedLeafCount": 0, "leafCount": 0}, [])
+    assert cache.get_show_episodes(700) is not None
+
+
+def test_the_rating_key_validator_refuses_unicode_digits():
+    """`'\u00b2'.isdigit()` is true but `int('\u00b2')` raises, so it threw (#157)."""
+    assert clients.CacheManager.valid_rating_key("\u00b2") is None
+    assert clients.CacheManager.valid_rating_key("\u2460") is None
+    assert clients.CacheManager.valid_rating_key("123") == 123
+    assert clients.CacheManager.valid_rating_key("") is None
+    assert clients.CacheManager.valid_rating_key(None) is None
+    assert clients.CacheManager.valid_rating_key(True) is None
+
+
+def test_clear_tokens_removes_export_and_spaced_lines(tmp_path, monkeypatch):
+    """A valid dotenv spelling kept the revoked token in place (issue #155)."""
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "export TRAKT_ACCESS_TOKEN=revoked-access-value\n"
+        "TRAKT_REFRESH_TOKEN = revoked-refresh-value\n"
+        "TRAKT_CLIENT_ID=keep-me\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(clients, "ENV_FILE", env_file)
+
+    clients.TraktAuth().clear_tokens("refresh was rejected by Trakt")
+
+    text = env_file.read_text(encoding="utf-8")
+    assert "TRAKT_ACCESS_TOKEN" not in text
+    assert "TRAKT_REFRESH_TOKEN" not in text
+    assert "TRAKT_CLIENT_ID=keep-me" in text

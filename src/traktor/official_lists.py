@@ -358,7 +358,8 @@ class OfficialListsService:
 
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        executor = ThreadPoolExecutor(max_workers=max_workers)
+        try:
             future_to_endpoint = {
                 executor.submit(
                     self.fetch_endpoint, endpoint_name, period, use_cache
@@ -379,6 +380,13 @@ class OfficialListsService:
                     # not be treated as removed (issue #105).
                     self.failed_endpoints.add(endpoint_name)
                     results[endpoint_name] = []
+        except BaseException:
+            # The context manager shut the pool down *waiting* for the queue, so
+            # Ctrl+C during a fetch still started and waited for every remaining
+            # endpoint. Cancel what has not started and stop waiting (issue #154).
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
+        executor.shutdown()
 
         return results
 

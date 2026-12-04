@@ -1376,26 +1376,28 @@ def sync_lists(args: Optional[Any] = None, resource_manager: Optional[Any] = Non
     Trakt refuses the login is recorded as failed instead of looking like a run
     that is still going, which is how a twenty-day outage stayed invisible.
     """
-    record_run_started(SYNC_PROGRESS_FILE)
+    run_id = record_run_started(SYNC_PROGRESS_FILE)
     # Why the run failed, so /status names the operation and the item
     # instead of only the number the process exits with (issue #124).
     failures: List[str] = []
     try:
         exit_code = _sync_lists(args, resource_manager=resource_manager, failures=failures)
     except SystemExit as exc:
-        record_run_failed(SYNC_PROGRESS_FILE, f"run exited with code {exc.code}")
+        record_run_failed(SYNC_PROGRESS_FILE, f"run exited with code {exc.code}", run_id=run_id)
         raise
     except KeyboardInterrupt:
-        record_run_failed(SYNC_PROGRESS_FILE, "run was interrupted")
+        record_run_failed(SYNC_PROGRESS_FILE, "run was interrupted", run_id=run_id)
         raise
     except Exception as exc:
-        record_run_failed(SYNC_PROGRESS_FILE, f"run stopped with {type(exc).__name__}")
+        record_run_failed(
+            SYNC_PROGRESS_FILE, f"run stopped with {type(exc).__name__}", run_id=run_id
+        )
         raise
     if exit_code == 0:
-        record_run_succeeded(SYNC_PROGRESS_FILE)
+        record_run_succeeded(SYNC_PROGRESS_FILE, run_id=run_id)
     else:
         reason = "; ".join(failures) or f"sync finished with exit code {exit_code}"
-        record_run_failed(SYNC_PROGRESS_FILE, reason)
+        record_run_failed(SYNC_PROGRESS_FILE, reason, run_id=run_id)
     return exit_code
 
 
@@ -1777,6 +1779,10 @@ def _sync_lists(
     # A watch sync that fails must not leave the run looking successful (#22):
     # _sync_lists() returns 1, which makes sync_lists() record the run failed.
     watch_sync_error: Optional[str] = None
+    # Per-item errors the sections reported themselves. They used to be printed and
+    # then dropped, so a run that failed changes inside the watch or progress engine
+    # still exited 0 and recorded success (issue #145).
+    section_failures: List[str] = []
 
     if args and (args.sync_watched or args.sync_watched_only):
         if trakt is None:
@@ -1867,6 +1873,9 @@ def _sync_lists(
                         )
                         if watch_stats["errors"] > 0:
                             print(f"  Errors: {watch_stats['errors']}")
+                            section_failures.append(
+                                f"watch sync reported {watch_stats['errors']} error(s)"
+                            )
                 else:
                     # Run sync normally (non-interactive or dry-run)
                     watch_stats = sync_engine.sync_watched_status(
@@ -1896,6 +1905,9 @@ def _sync_lists(
 
                     if watch_stats["errors"] > 0:
                         print(f"  Errors: {watch_stats['errors']}")
+                        section_failures.append(
+                            f"watch sync reported {watch_stats['errors']} error(s)"
+                        )
 
             except Exception as e:
                 watch_sync_error = str(e)
@@ -1941,10 +1953,14 @@ def _sync_lists(
 
                 if progress_stats["errors"] > 0:
                     print(f"  Errors: {progress_stats['errors']}")
+                    section_failures.append(
+                        f"progress sync reported {progress_stats['errors']} error(s)"
+                    )
 
             except Exception as e:
                 logger.error(f"Progress sync failed: {e}", exc_info=True)
                 print(f"\nProgress sync failed: {e}")
+                section_failures.append(f"progress sync failed: {sanitize_terminal_text(str(e))}")
 
     # Collection sync (if enabled and authenticated, and not in watch-only mode)
     if args and args.sync_collection and not args.sync_watched_only:
@@ -2012,6 +2028,12 @@ def _sync_lists(
         if failures is not None:
             failures.append(f"watch sync failed: {sanitize_terminal_text(str(watch_sync_error))}")
 
+    for section_failure in section_failures:
+        logger.error(f"A sync section reported errors, so this run is a failure: {section_failure}")
+        print(f"Sync section failed: {section_failure}")
+        if failures is not None:
+            failures.append(sanitize_terminal_text(section_failure))
+
     # Calculate total elapsed time for the sync operation
     elapsed = time.time() - sync_start_time
 
@@ -2026,7 +2048,7 @@ def _sync_lists(
     if stats["lists_failed"] > 0 and failures is not None:
         failures.append(f"{stats['lists_failed']} list(s) failed")
 
-    return 1 if (stats["lists_failed"] > 0 or watch_sync_error) else 0
+    return 1 if (stats["lists_failed"] > 0 or watch_sync_error or section_failures) else 0
 
 
 def _check_memory(resource_manager):
@@ -2215,9 +2237,15 @@ def _get_official_endpoints(args):
 
 
 def _get_official_period(args):
-    """Get the period for stats endpoints."""
+    """Get the period for stats endpoints.
+
+    The order is the flag, then TRAKTOR_OFFICIAL_PERIOD, then weekly. The flag's
+    parser default used to be the non-empty string "weekly", which made the
+    environment fallback unreachable: a user who set the documented variable got
+    weekly playlists anyway (issue #143).
+    """
     # CLI argument takes precedence
-    if args.official_period:
+    if getattr(args, "official_period", None):
         return args.official_period
 
     # Check environment variable
