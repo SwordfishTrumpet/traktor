@@ -1037,9 +1037,18 @@ class IntegrityChecker:
                 "details": {"exists": False, "note": "No .env yet (will auth on first run)"},
             }
 
+        try:
+            lines = ENV_FILE.read_text(encoding="utf-8").splitlines()
+        except OSError as e:
+            return {
+                "healthy": False,
+                "details": {"exists": True, "error": str(e)},
+            }
+
         # The store holds live credentials, so it must not be readable by another
         # local account. The mode is fixed here and reported, rather than only
-        # when the product happens to rewrite the file (issue #161).
+        # when the product happens to rewrite the file (issue #161). This runs
+        # after the read, so it cannot hide an unreadable store.
         owner_only = restrict_to_owner(ENV_FILE)
         if not owner_only:
             logger.warning(
@@ -1047,25 +1056,18 @@ class IntegrityChecker:
                 f"Plex tokens and other local accounts can read them"
             )
 
-        try:
-            lines = ENV_FILE.read_text(encoding="utf-8").splitlines()
-            has_keys = any(line.startswith("TRAKT_ACCESS_TOKEN=") for line in lines) and any(
-                line.startswith("TRAKT_REFRESH_TOKEN=") for line in lines
-            )
-            return {
-                "healthy": True,
-                "details": {
-                    "exists": True,
-                    "readable": True,
-                    "has_required_keys": has_keys,
-                    "owner_only": owner_only,
-                },
-            }
-        except OSError as e:
-            return {
-                "healthy": False,
-                "details": {"exists": True, "error": str(e)},
-            }
+        has_keys = any(line.startswith("TRAKT_ACCESS_TOKEN=") for line in lines) and any(
+            line.startswith("TRAKT_REFRESH_TOKEN=") for line in lines
+        )
+        return {
+            "healthy": True,
+            "details": {
+                "exists": True,
+                "readable": True,
+                "has_required_keys": has_keys,
+                "owner_only": owner_only,
+            },
+        }
 
     def _check_cache(self) -> Dict[str, Any]:
         """Check cache directory integrity."""
