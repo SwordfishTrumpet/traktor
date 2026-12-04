@@ -147,3 +147,25 @@ class TestSyncListsRecordsOutcome:
             sync.sync_lists(None)
 
         assert read_run_status(self.status_file)["status"] == RUN_STATUS_FAILED
+
+
+def test_a_stale_run_cannot_erase_a_newer_runs_failure(status_file):
+    """Two overlapping runs share one record; the older one finished last (#144)."""
+    older = record_run_started(status_file)
+    newer = record_run_started(status_file)
+
+    record_run_failed(status_file, "sync finished with exit code 1", run_id=newer)
+    record_run_succeeded(status_file, run_id=older)
+
+    run = read_run_status(status_file)
+    assert run["status"] == RUN_STATUS_FAILED
+    assert "exit code 1" in run["error"]
+
+
+def test_a_run_without_an_identity_still_records_its_outcome(status_file):
+    """The run id is optional, so a caller that does not track it keeps working."""
+    record_run_started(status_file)
+
+    record_run_succeeded(status_file)
+
+    assert read_run_status(status_file)["status"] == RUN_STATUS_SUCCESS

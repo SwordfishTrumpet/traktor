@@ -1,3 +1,4 @@
+import sys as sys_module
 import time
 from unittest.mock import MagicMock
 
@@ -2416,3 +2417,89 @@ class TestPastedCallbackState:
         pasted = "http://127.0.0.1:8080/cb?code=abc123"
 
         assert sync._pasted_input_is_acceptable(pasted, "st-issued") is False
+
+
+# ---------------------------------------------------------------------------
+# Issues #143, #145: the documented period setting, and a section's own errors
+# ---------------------------------------------------------------------------
+
+
+def test_the_official_period_comes_from_the_environment_when_the_flag_is_absent(monkeypatch):
+    """The flag's default made the documented env fallback unreachable (#143)."""
+    from traktor import cli
+
+    monkeypatch.setattr(sync, "TRAKTOR_OFFICIAL_PERIOD", "monthly")
+    args = cli.parse_args([])
+
+    assert sync._get_official_period(args) == "monthly"
+    assert sync._get_official_periods(args) == ["monthly"]
+
+
+def test_an_explicit_period_flag_still_wins(monkeypatch):
+    """The flag outranks the environment setting, as documented (#143)."""
+    from traktor import cli
+
+    monkeypatch.setattr(sync, "TRAKTOR_OFFICIAL_PERIOD", "monthly")
+    args = cli.parse_args(["--official-period", "yearly"])
+
+    assert sync._get_official_period(args) == "yearly"
+
+
+def test_a_watch_sync_that_reports_errors_fails_the_run(monkeypatch, tmp_path):
+    """Its error count was printed and dropped, so the run exited 0 (#145)."""
+    from traktor import cli, run_status
+
+    monkeypatch.setattr(sync, "SYNC_PROGRESS_FILE", tmp_path / "sync_progress.json")
+    monkeypatch.setattr(sync, "TRAKT_CLIENT_ID", "client-id")
+    monkeypatch.setattr(sync, "TRAKT_CLIENT_SECRET", "client-secret")
+    monkeypatch.setattr(sync, "TRAKTOR_LIST_SOURCE", "official")
+    monkeypatch.setattr(sync, "TRAKTOR_OFFICIAL_LISTS_ENABLED", False)
+    monkeypatch.setattr(sync, "LOG_FILE", tmp_path / "logs" / "traktor.log")
+    monkeypatch.setattr(
+        sync.integrity_checker, "run_all_checks", lambda: {"overall_healthy": True, "checks": {}}
+    )
+    monkeypatch.setattr(sync, "load_config", lambda: {})
+    monkeypatch.setattr(sync, "get_plex_credentials", lambda args=None: ("http://plex:32400", "t"))
+    monkeypatch.setattr(sync, "write_missing_report", lambda *a, **k: None)
+    monkeypatch.setattr(sync, "_check_memory", lambda *a, **k: None)
+    monkeypatch.setattr(sync, "_print_summary", lambda *a, **k: None)
+    monkeypatch.setattr(sync, "authenticate_trakt", lambda auth, force=False: True)
+    server = MagicMock()
+    server.machineIdentifier = "server-abc"
+    cache = MagicMock()
+    cache.load_cache.return_value = True
+    cache.memory_cache = {}
+    plex = MagicMock()
+    plex.cleanup_orphaned_playlists.return_value = []
+    monkeypatch.setattr(sync, "PlexServer", lambda *a, **k: server)
+    monkeypatch.setattr(sync, "CacheManager", lambda *a, **k: cache)
+    monkeypatch.setattr(sync, "PlexClient", lambda *a, **k: plex)
+    monkeypatch.setattr(sync, "TraktClient", lambda *a, **k: MagicMock())
+    monkeypatch.setattr(sync, "TraktAuth", lambda *a, **k: MagicMock())
+    monkeypatch.setattr(sync, "WatchHistoryManager", lambda *a, **k: MagicMock())
+    monkeypatch.setattr(sync, "ConflictResolver", lambda *a, **k: MagicMock())
+
+    engine = MagicMock()
+    engine.sync_watched_status.return_value = {
+        "plex_watched": 0,
+        "plex_unwatched": 0,
+        "trakt_watched": 0,
+        "trakt_unwatched": 0,
+        "errors": 2,
+        "changes": [],
+    }
+    engine.sync_playback_progress.return_value = {
+        "plex_progress_updated": 0,
+        "skipped_no_progress": 0,
+        "skipped_already_in_sync": 0,
+        "errors": 0,
+    }
+    monkeypatch.setattr(sync, "WatchSyncEngine", lambda *a, **k: engine)
+    monkeypatch.setattr(sys_module, "argv", ["traktor", "--sync-watched-only"])
+
+    exit_code = sync.sync_lists(cli.parse_args(), resource_manager=MagicMock())
+
+    record = run_status.read_run_status(tmp_path / "sync_progress.json")
+    assert exit_code == 1
+    assert record["status"] == "failed"
+    assert "watch sync reported 2 error" in record["error"]

@@ -14,9 +14,10 @@ looking like a run still in progress.
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from .log import logger
 from .utils import file_lock, read_json_object, write_json_atomic
@@ -41,7 +42,7 @@ def _read(path: Path) -> Dict[str, Any]:
     return read_json_object(path)
 
 
-def _merge_run(path: Path, update: Dict[str, Any]) -> None:
+def _merge_run(path: Path, update: Dict[str, Any], run_id: Optional[str] = None) -> None:
     """Merge ``update`` into the run record, keeping the keys beside it.
 
     The read, the merge and the write happen under the same lock the resume
@@ -49,14 +50,25 @@ def _merge_run(path: Path, update: Dict[str, Any]) -> None:
     processes write at once (issues #13, #64). A key the update omits - such as
     ``last_success_at`` when a run fails - keeps its previous value.
 
+    When ``run_id`` is given the write happens only if the record still belongs to
+    that run. Two overlapping runs share one record, and the older one finishing
+    last used to merge its verdict over the newer run's, so /status showed the
+    wrong outcome (issue #144).
+
     Args:
         path: Sync progress file to update
         update: Run-record keys to set
+        run_id: Identity of the run this update belongs to, if known
     """
     with file_lock(path):
         data = _read(path)
         previous = data.get(RUN_KEY)
         previous = previous if isinstance(previous, dict) else {}
+        if run_id is not None and previous.get("run_id") != run_id:
+            logger.debug(
+                f"Run record in {path} belongs to another run; leaving its outcome alone"
+            )
+            return
         data[RUN_KEY] = {**previous, **update}
         if not write_json_atomic(path, data, indent=None, mode=0o600):
             # Recording the outcome is bookkeeping: never fail a sync over it.
@@ -69,28 +81,36 @@ def _previous_run(path: Path) -> Dict[str, Any]:
     return run if isinstance(run, dict) else {}
 
 
-def record_run_started(path: Path) -> None:
+def record_run_started(path: Path) -> str:
     """Record that a run has started, keeping the previous success timestamp.
 
     Args:
         path: Sync progress file to record in
+
+    Returns:
+        The identity of this run, to pass to the matching end-of-run call
     """
+    run_id = uuid.uuid4().hex
     _merge_run(
         path,
         {
+            "run_id": run_id,
             "status": RUN_STATUS_RUNNING,
             "started_at": _now(),
             "finished_at": None,
             "error": None,
         },
     )
+    return run_id
 
 
-def record_run_succeeded(path: Path) -> None:
+def record_run_succeeded(path: Path, run_id: Optional[str] = None) -> None:
     """Record a successful run and advance the last-success timestamp.
 
     Args:
         path: Sync progress file to record in
+        run_id: Identity returned by record_run_started, so a stale run cannot
+            overwrite a newer run's verdict (issue #144)
     """
     finished_at = _now()
     _merge_run(
@@ -101,15 +121,18 @@ def record_run_succeeded(path: Path) -> None:
             "last_success_at": finished_at,
             "error": None,
         },
+        run_id=run_id,
     )
 
 
-def record_run_failed(path: Path, error: str) -> None:
+def record_run_failed(path: Path, error: str, run_id: Optional[str] = None) -> None:
     """Record a failed run, leaving the last success timestamp where it was.
 
     Args:
         path: Sync progress file to record in
         error: Short reason shown by the status endpoint
+        run_id: Identity returned by record_run_started, so a stale run cannot
+            overwrite a newer run's verdict (issue #144)
     """
     _merge_run(
         path,
@@ -118,6 +141,7 @@ def record_run_failed(path: Path, error: str) -> None:
             "finished_at": _now(),
             "error": error[:MAX_ERROR_CHARS],
         },
+        run_id=run_id,
     )
 
 
