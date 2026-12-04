@@ -50,6 +50,12 @@ BACKUP_PATH_ATTEMPTS = 5
 # user kept there (issue #84).
 BACKUP_DIR_PREFIX = "traktor_backup_"
 
+# A backup stages in a hidden ``.<name>.partial`` directory, so an interrupted run
+# leaves credential copies behind that retention does not match. A staging
+# directory older than this is residue; a younger one may belong to a run that is
+# still working (issue #160).
+STALE_STAGING_AGE_SECONDS = 24 * 60 * 60
+
 
 def _is_backup_dir(path: Path) -> bool:
     """Return True when ``path`` is a backup directory this build created.
@@ -403,6 +409,10 @@ class BackupManager:
             rather than reported as a usable backup (issue #126).
         """
         final_path = self._create_backup_dir(reason)
+        # A run killed between staging and publishing leaves a hidden
+        # `.<name>.partial` copy of .env, the config and the cache that neither
+        # retention nor the documented sweep ever removed (issue #160).
+        self._cleanup_stale_staging()
         # Fill a hidden staging directory first, so another run's retention
         # sweep cannot count, or delete, a snapshot whose manifest is not
         # written yet. The directory is published under its real name when it
@@ -701,12 +711,41 @@ class BackupManager:
                 logger.error(f"Could not move restored '{name}' into place: {e}")
                 return False
 
-            if name == "env":
-                # Restrictive permissions on restored credential material (issue #12).
-                Path(dest).chmod(0o600)
+            # Restored state is credential-bearing and must not be more readable
+            # than the live state was: the process umask used to decide the mode,
+            # so a restore handed the Plex token to every local account (issue #159).
+            self._restrict_restored_item(Path(dest))
 
         logger.info("Restore completed successfully")
         return True
+
+    @staticmethod
+    def _restrict_restored_item(dest: Path) -> None:
+        """Make a restored file or tree owner-only (issue #159).
+
+        Args:
+            dest: Restored file or directory
+        """
+        if dest.is_dir():
+            try:
+                os.chmod(dest, 0o700)
+            except OSError as e:
+                logger.warning(f"Could not restrict permissions on {dest}: {e}")
+            for child in dest.rglob("*"):
+                if child.is_dir():
+                    try:
+                        os.chmod(child, 0o700)
+                    except OSError as e:
+                        logger.warning(f"Could not restrict permissions on {child}: {e}")
+                elif child.is_file() and not restrict_to_owner(child):
+                    logger.warning(
+                        f"Could not restrict permissions on restored file {child}; "
+                        f"it can hold credentials or viewing history"
+                    )
+        elif not restrict_to_owner(dest):
+            logger.warning(
+                f"Could not restrict permissions on restored file {dest}; it can hold credentials"
+            )
 
     def _verify_backup_item(
         self, backup_item: Path, expected_checksum: str, compressed: bool = True
@@ -814,6 +853,27 @@ class BackupManager:
         except (OSError, EOFError, DecompressionLimitError):
             dest.unlink(missing_ok=True)
             raise
+
+    def _cleanup_stale_staging(self) -> None:
+        """Remove staging directories an interrupted backup left behind (issue #160).
+
+        Only directories older than :data:`STALE_STAGING_AGE_SECONDS` are
+        removed: a younger one may belong to a concurrent run that has not
+        published it yet.
+        """
+        now = time.time()
+        for path in self.backup_dir.iterdir():
+            if not path.name.startswith(f".{BACKUP_DIR_PREFIX}") or not path.name.endswith(
+                ".partial"
+            ):
+                continue
+            try:
+                if now - path.stat().st_mtime < STALE_STAGING_AGE_SECONDS:
+                    continue
+                logger.info(f"Removing stale backup staging directory: {path.name}")
+                shutil.rmtree(path)
+            except OSError as e:
+                logger.debug(f"Could not remove stale staging directory {path}: {e}")
 
     def _cleanup_old_backups(self) -> None:
         """Remove old backups exceeding max_backups limit.
@@ -977,6 +1037,16 @@ class IntegrityChecker:
                 "details": {"exists": False, "note": "No .env yet (will auth on first run)"},
             }
 
+        # The store holds live credentials, so it must not be readable by another
+        # local account. The mode is fixed here and reported, rather than only
+        # when the product happens to rewrite the file (issue #161).
+        owner_only = restrict_to_owner(ENV_FILE)
+        if not owner_only:
+            logger.warning(
+                f"Could not restrict permissions on {ENV_FILE}; it holds the Trakt and "
+                f"Plex tokens and other local accounts can read them"
+            )
+
         try:
             lines = ENV_FILE.read_text(encoding="utf-8").splitlines()
             has_keys = any(line.startswith("TRAKT_ACCESS_TOKEN=") for line in lines) and any(
@@ -988,6 +1058,7 @@ class IntegrityChecker:
                     "exists": True,
                     "readable": True,
                     "has_required_keys": has_keys,
+                    "owner_only": owner_only,
                 },
             }
         except OSError as e:

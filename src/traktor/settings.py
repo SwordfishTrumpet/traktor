@@ -104,9 +104,20 @@ ENV_FILE = (
 
 
 def ensure_dirs():
-    """Create runtime directories (cache and log) if they don't exist."""
+    """Create runtime directories (cache and log) if they don't exist.
+
+    The .env credential store is restricted to the owner here as well. README's
+    install copies .env.example to .env, which leaves the Trakt and Plex tokens
+    readable by every local account; only the token-writing paths ever set 0600,
+    so an install that never rewrites the file kept the umask mode (issue #161).
+    """
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    if ENV_FILE.exists():
+        # Local import: utils imports log, which imports this module.
+        from .utils import restrict_to_owner
+
+        restrict_to_owner(ENV_FILE)
 
 
 CACHE_VERSION = "2.0"

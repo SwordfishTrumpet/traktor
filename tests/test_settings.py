@@ -158,3 +158,19 @@ class TestConfiguredBackupRetention:
 
         assert settings._parse_positive_env("TRAKTOR_MAX_BACKUPS", 10, int) == 4
         assert settings.TRAKTOR_MAX_BACKUPS >= 1
+
+
+def test_ensure_dirs_restricts_the_env_token_store(tmp_path, monkeypatch):
+    """`cp .env.example .env` left the tokens readable by every account (#161)."""
+    import stat
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("TRAKT_ACCESS_TOKEN=secret-value\n", encoding="utf-8")
+    env_file.chmod(0o644)
+    monkeypatch.setattr(settings, "ENV_FILE", env_file)
+    monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(settings, "LOG_FILE", tmp_path / "logs" / "traktor.log")
+
+    settings.ensure_dirs()
+
+    assert stat.S_IMODE(env_file.stat().st_mode) == 0o600

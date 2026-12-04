@@ -1481,3 +1481,71 @@ def test_retention_never_deletes_the_snapshot_it_just_published(tmp_path):
 
     assert created is not None
     assert created.is_dir()
+
+
+def test_restore_keeps_the_state_owner_only(tmp_path, monkeypatch):
+    """A restore handed the Plex token back readable by every account (#159)."""
+    import shutil
+    import stat
+
+    import traktor.resilience as res
+
+    config_file = tmp_path / "config.json"
+    config_file.write_text('{"key": "value"}', encoding="utf-8")
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    (cache_dir / "entry.json").write_text('{"cached": true}', encoding="utf-8")
+    env_file = tmp_path / ".env"
+    env_file.write_text("TRAKT_ACCESS_TOKEN=token-value\n", encoding="utf-8")
+
+    monkeypatch.setattr(res, "CONFIG_FILE", config_file)
+    monkeypatch.setattr(res, "CACHE_DIR", cache_dir)
+    monkeypatch.setattr(res, "ENV_FILE", env_file)
+    manager = res.BackupManager(backup_dir=tmp_path / "backups", max_backups=2)
+    backup = manager.create_backup(reason="manual")
+    assert backup is not None
+
+    # The user loses the live state and restores the snapshot.
+    shutil.rmtree(cache_dir)
+    config_file.unlink()
+    env_file.unlink()
+
+    assert manager.restore_backup(backup) is True
+
+    assert stat.S_IMODE(config_file.stat().st_mode) == 0o600
+    assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
+    assert stat.S_IMODE(cache_dir.stat().st_mode) == 0o700
+    assert stat.S_IMODE((cache_dir / "entry.json").stat().st_mode) == 0o600
+
+
+def test_a_stale_staging_directory_is_removed(tmp_path):
+    """A killed backup left a credential copy retention never matched (#160)."""
+    import os
+
+    import traktor.resilience as res
+
+    backup_dir = tmp_path / "backups"
+    manager = res.BackupManager(backup_dir=backup_dir, max_backups=2)
+    stale = backup_dir / ".traktor_backup_20200101_000000_000000_manual.partial"
+    stale.mkdir()
+    (stale / "env.gz").write_bytes(b"credential copy")
+    old = time.time() - 2 * res.STALE_STAGING_AGE_SECONDS
+    os.utime(stale, (old, old))
+
+    manager.create_backup(reason="manual")
+
+    assert not stale.exists()
+
+
+def test_a_staging_directory_a_concurrent_run_is_using_is_left_alone(tmp_path):
+    """Only residue is removed: a young staging dir may belong to another run (#160)."""
+    import traktor.resilience as res
+
+    backup_dir = tmp_path / "backups"
+    manager = res.BackupManager(backup_dir=backup_dir, max_backups=2)
+    active = backup_dir / ".traktor_backup_20200101_000000_000000_manual.partial"
+    active.mkdir()
+
+    manager.create_backup(reason="manual")
+
+    assert active.exists()
