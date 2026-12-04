@@ -472,9 +472,7 @@ def test_container_base_image_is_pinned_by_digest():
     """A retagged base would change the image with no commit here (issue #150)."""
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     instructions = [
-        line.strip()
-        for line in dockerfile.splitlines()
-        if line.strip().upper().startswith("FROM ")
+        line.strip() for line in dockerfile.splitlines() if line.strip().upper().startswith("FROM ")
     ]
 
     assert instructions

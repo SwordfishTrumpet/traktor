@@ -104,8 +104,7 @@ ENV_FILE = (
 
 
 def ensure_dirs():
-    """Create runtime directories (cache and log) if they don't exist.
-    """
+    """Create runtime directories (cache and log) if they don't exist."""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 

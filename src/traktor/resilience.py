@@ -705,7 +705,6 @@ class BackupManager:
                 # Restrictive permissions on restored credential material (issue #12).
                 Path(dest).chmod(0o600)
 
-
         logger.info("Restore completed successfully")
         return True
 

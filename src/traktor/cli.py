@@ -215,10 +215,7 @@ def parse_args():
         "--official-period",
         choices=["daily", "weekly", "monthly", "yearly"],
         default=None,
-        help=(
-            "Time period for stats endpoints "
-            "(default: TRAKTOR_OFFICIAL_PERIOD, else weekly)"
-        ),
+        help=("Time period for stats endpoints " "(default: TRAKTOR_OFFICIAL_PERIOD, else weekly)"),
     )
     parser.add_argument(
         "--official-periods",

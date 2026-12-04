@@ -1228,7 +1228,9 @@ class TraktAuth:
                 matched = stripped
             else:
                 # `KEY=value`, `export KEY=value`, `KEY = value` all define the key.
-                candidate = stripped[len("export ") :] if stripped.startswith("export ") else stripped
+                candidate = (
+                    stripped[len("export ") :] if stripped.startswith("export ") else stripped
+                )
                 key, separator, _ = candidate.partition("=")
                 if separator and key.strip() in values:
                     matched = key.strip()

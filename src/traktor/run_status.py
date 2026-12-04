@@ -65,9 +65,7 @@ def _merge_run(path: Path, update: Dict[str, Any], run_id: Optional[str] = None)
         previous = data.get(RUN_KEY)
         previous = previous if isinstance(previous, dict) else {}
         if run_id is not None and previous.get("run_id") != run_id:
-            logger.debug(
-                f"Run record in {path} belongs to another run; leaving its outcome alone"
-            )
+            logger.debug(f"Run record in {path} belongs to another run; leaving its outcome alone")
             return
         data[RUN_KEY] = {**previous, **update}
         if not write_json_atomic(path, data, indent=None, mode=0o600):

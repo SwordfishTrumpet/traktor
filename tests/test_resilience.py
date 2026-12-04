@@ -1471,7 +1471,6 @@ def test_a_refused_restore_leaves_the_live_files_untouched(tmp_path, monkeypatch
     assert config_file.read_bytes() == config_bytes
 
 
-
 def test_retention_never_deletes_the_snapshot_it_just_published(tmp_path):
     """A retention of 0 deleted every snapshot and still reported success (#146)."""
     import traktor.resilience as res
