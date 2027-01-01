@@ -12,7 +12,7 @@ keywords = ["plex", "trakt", "playlists", "automation", "media"]
 dependencies = [
     "plexapi>=4.18.2",
     "requests>=2.34.2",
-    "python-dotenv>=1.0.0",
+    "python-dotenv>=1.2.5",
     # Security floor: 2026.10.19 fixes PYSEC-2026-4320.
     "certifi>=2026.10.19",
 ]
